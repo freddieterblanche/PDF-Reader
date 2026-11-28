@@ -1,0 +1,7 @@
+{
+  "version": "3.16.0",
+  "file": "PDF-Reader-Setup-3.16.0.exe",
+  "sha256": "c4050661eba70862479ae15eeacb7bd5c4c4ded0b0da6371b073b0685d8e2063",
+  "size": 94810253,
+  "notes": "Marking options (Admitted, Disputed, colours, comment, link, issue) now appear in a Marking panel on the right instead of a box over the page. Close it with X; switch back in Settings."
+}
