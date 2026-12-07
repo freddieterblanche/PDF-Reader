@@ -1013,7 +1013,7 @@ body.has-wintitle .bundle{top:36px}
         <label class="check desktop-only" title="Recognises the text in scanned PDFs when you open them and saves it into the file, so they can be searched and copied. A backup of the original is kept for 30 days."><input type="checkbox" id="ocrAuto" checked> Make scanned PDFs searchable (OCR)</label>
         <div class="set-sec desktop-only"><span class="set-lab">Projects Library</span><div class="set-lib"><span class="lib-path" id="libPath">…</span><button class="linkbtn" type="button" id="libChange">Change…</button></div></div>
         <button class="set-link" type="button" id="helpBtn"><span>Keyboard shortcuts</span><kbd>?</kbd></button>
-        <div class="set-ver"><span>PDF Reader <button class="ver" id="appVersion" type="button" title="Version. Click to check for updates">v3.15.2</button></span><button class="linkbtn" type="button" id="checkUpd">Check for updates</button></div>
+        <div class="set-ver"><span>PDF Reader <button class="ver" id="appVersion" type="button" title="Version. Click to check for updates">v3.15.3</button></span><button class="linkbtn" type="button" id="checkUpd">Check for updates</button></div>
       </div>
       <div class="update" id="updateBar" hidden><span id="updateText"></span><button class="btn primary" type="button" id="updateBtn">Update now</button></div>
       <div class="projwrap desktop-only">
@@ -1754,7 +1754,8 @@ body.has-wintitle .bundle{top:36px}
     clearTimeout(notesState.saveT); notesState.saveT = 0;
     if (!window.pdfReader || !notesState.loaded) return;
     const out = {}; Object.keys(notesState.loose).forEach(k => { if (notesState.loose[k].length) out[k] = notesState.loose[k]; });
-    if (notesState.looseBoard && notesState.looseBoard.items.length) out["*board"] = notesState.looseBoard;
+    const lbs = notesState.looseBoards || {}, kept = {}; Object.keys(lbs).forEach(k => { if (lbs[k].items.length) kept[k] = lbs[k]; });
+    if (Object.keys(kept).length) out["*boards"] = kept;
     const lx = notesState.looseXref; if (lx && (lx.links.length || lx.issues.length || Object.keys(lx.kinds).length || Object.keys(lx.stamps || {}).length || Object.keys(lx.bookmarks || {}).some(k => lx.bookmarks[k].length))) out["*xref"] = lx;
     window.pdfReader.notesSave(out).catch(e => toast("Could not save your marks: " + errText(e)));
   }
@@ -3232,10 +3233,26 @@ body.has-wintitle .bundle{top:36px}
   const wsState = { open: false };
   let wsSel = null, wsT = 0;
   const newBoard = () => ({ items: [], links: [], view: { x: 40, y: 40, z: 1 } });
+  /* v3.15.3: with no project open, each matter has its own board. The matter is the folder under
+     "... Matters ..." that the active document sits in (or, failing that, the document's own folder). */
+  function matterOfPath(path){
+    if (!path) return "";
+    const parts = path.split(/[\\/]/); parts.pop();
+    const i = parts.findIndex(x => /matters/i.test(x));
+    return lc((i >= 0 && i + 1 < parts.length ? parts.slice(0, i + 2) : parts).join("/"));
+  }
+  function realMatterName(k){ const d = docs.find(d => d.path && matterOfPath(d.path) === k); if (!d) return matterLabel(k);
+    const parts = d.path.split(/[\\/]/); return parts[k.split("/").length - 1] || matterLabel(k); }
+  const matterLabel = k => k ? k.split("/").pop().replace(/^./, c => c.toUpperCase()) : "";
+  function boardKey(){
+    const d = (active && active.doc && active.doc.path && active.doc) || visiblePanes().map(p => p.doc).find(d => d && d.path) || null;
+    return d ? matterOfPath(d.path) : "";
+  }
   function curBoard(){
     const P = notesState.proj;
     if (P) return P.board || (P.board = newBoard());
-    return notesState.looseBoard || (notesState.looseBoard = newBoard());
+    const all = notesState.looseBoards || (notesState.looseBoards = {}), k = boardKey();
+    return all[k] || (all[k] = newBoard());
   }
   function boardChanged(){ if (notesState.proj) saveProjectSoon(); else saveLooseSoon(); }
   function pushBoardUndo(){ markUndo.push({ board: true, before: JSON.stringify(curBoard()) }); if (markUndo.length > 60) markUndo.shift(); }
@@ -3295,10 +3312,12 @@ body.has-wintitle .bundle{top:36px}
   function renderBoard(){
     if (!wsState.open) return;
     const B = curBoard(), world = $("wsWorld");
+    if (B !== wsState.lastBoard){ wsSel = null; wsState.lastBoard = B; }
     world.querySelectorAll(".wsi").forEach(e => e.remove());
     B.items.forEach(it => world.appendChild(itemEl(it)));
     $("wsEmpty").hidden = B.items.length > 0;
-    $("wsTitle").textContent = notesState.proj ? "Workspace · " + notesState.proj.name : "Workspace";
+    const mk = notesState.proj ? "" : boardKey(), ml = mk ? (docs.find(d => d.path && matterOfPath(d.path) === mk) ? realMatterName(mk) : matterLabel(mk)) : "";
+    $("wsTitle").textContent = notesState.proj ? "Workspace · " + notesState.proj.name : ml ? "Workspace · " + ml : "Workspace";
     applyView(); drawLinks();
   }
   function applyView(){
@@ -3572,7 +3591,8 @@ body.has-wintitle .bundle{top:36px}
     if (notesState.proj) await closeProject();
     notesState.proj = { path: p, name, created: new Date().toISOString(), docs: [], notes: {}, matter: base || "" };
     /* a workspace started before the project was made moves into it */
-    const lb = notesState.looseBoard; if (lb && lb.items.length){ notesState.proj.board = lb; notesState.looseBoard = null; saveLooseSoon(); }
+    const bk = base ? matterOfPath(joinPath(base, "x.pdf")) : "", lbs = notesState.looseBoards || {}, lb = lbs[bk];
+    if (lb && lb.items.length){ notesState.proj.board = lb; delete lbs[bk]; saveLooseSoon(); }
     const lx = notesState.looseXref; if (lx && (lx.links.length || lx.issues.length || Object.keys(lx.kinds).length || Object.keys(lx.stamps || {}).length)){ notesState.proj.xref = lx; notesState.looseXref = null; saveLooseSoon(); }
     const skipped = docs.filter(d => d.pdf && !canJoin(d)).length;
     const n = addToProject(docs);
@@ -3885,7 +3905,7 @@ body.has-wintitle .bundle{top:36px}
       const changed = d !== this.doc;
       if (changed && this.viewRot){ this.viewRot = 0; this.el.classList.remove("vrot90", "vrot180", "vrot270"); }
       if (changed && RA.on && RA.pane === this) stopRead();
-      this.doc = d; this.refreshSelect(); renderList(); notesSoon(); if (this.stamping) fillStampBar(this); if (this.rdOn) fillRedactBar(this); if (this.lineStart){ this.lineStart = null; clearLineCaret(); }
+      this.doc = d; this.refreshSelect(); renderList(); notesSoon(); wsSoon(); if (this.stamping) fillStampBar(this); if (this.rdOn) fillRedactBar(this); if (this.lineStart){ this.lineStart = null; clearLineCaret(); }
       if (changed && this.find){ this.find = null; this.el.querySelector(".findcount").textContent = ""; if (!this.findbar.hidden && this.findinput.value.trim()) setTimeout(() => this.runSearch(this.findinput.value), 50); }
       if (d.error){ this.stage.innerHTML = '<p class="placeholder err"></p>'; this.stage.firstChild.textContent = "This file could not be opened as a PDF. " + d.error; return; }
       if (!d.pdf){ this.stage.innerHTML = '<p class="placeholder">Opening…</p>'; return; }
@@ -4248,7 +4268,7 @@ body.has-wintitle .bundle{top:36px}
 
   function setActive(p){
     if (active === p) return; active = p;
-    panes.forEach(x => x.el.classList.toggle("active", x === p)); renderList(); notesSoon();
+    panes.forEach(x => x.el.classList.toggle("active", x === p)); renderList(); notesSoon(); wsSoon();
   }
   const linked = () => comparing && $("linkPages").checked;
   function followOther(src, page){
@@ -5650,7 +5670,7 @@ body.has-wintitle .bundle{top:36px}
     if (notesState.loose[oldK]){ notesState.loose[newK] = notesState.loose[oldK]; delete notesState.loose[oldK]; }
     const swap = o => o ? JSON.parse(JSON.stringify(o).split('"p:' + oldK + '"').join('"p:' + newK + '"')) : o;
     if (notesState.looseXref) notesState.looseXref = swap(notesState.looseXref);
-    if (notesState.looseBoard) notesState.looseBoard = swap(notesState.looseBoard);
+    if (notesState.looseBoards) notesState.looseBoards = swap(notesState.looseBoards);
     const e = projEntry(d);
     d.path = dst; d.orig = base; d.name = base;
     if (e){ e.abs = dst; e.name = base; saveProjectSoon(); }
@@ -6353,7 +6373,14 @@ body.has-wintitle .bundle{top:36px}
       o = (o && typeof o === "object") ? o : {};
       const lb = o["*board"]; delete o["*board"];
       const lx = o["*xref"]; delete o["*xref"]; if (lx && Array.isArray(lx.links) && !notesState.looseXref) notesState.looseXref = Object.assign(newXref(), lx);
-      if (lb && Array.isArray(lb.items) && !(notesState.looseBoard && notesState.looseBoard.items.length)) notesState.looseBoard = lb;
+      const lbs = o["*boards"]; delete o["*boards"];
+      notesState.looseBoards = Object.assign({}, lbs && typeof lbs === "object" ? lbs : {}, notesState.looseBoards || {});
+      if (lb && Array.isArray(lb.items) && lb.items.length){
+        const tally = {}; lb.items.forEach(it => { if (it.kind === "excerpt" && /^p:/.test(it.doc || "")){ const k = matterOfPath(it.doc.slice(2)); tally[k] = (tally[k] || 0) + 1; } });
+        const k = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0] || "";
+        if (!(notesState.looseBoards[k] && notesState.looseBoards[k].items.length)) notesState.looseBoards[k] = lb;
+        saveLooseSoon();
+      }
       const early = notesState.loose; notesState.loose = o; notesState.loaded = true;
       Object.keys(early).forEach(k => { if (early[k].length) notesState.loose[k] = (notesState.loose[k] || []).concat(early[k]); });
       if (Object.keys(early).some(k => early[k].length)) saveLooseSoon();
