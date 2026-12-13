@@ -1,6 +1,6 @@
 // PDF Reader: desktop shell. Opens PDFs from Explorer, keeps one window, and prints
 // the original PDF file straight to the printer through the bundled SumatraPDF engine.
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme, clipboard, screen } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -81,9 +81,11 @@ function readProject(p) {
   return { path: full, project: raw };
 }
 
-function readPdf(p) {
+/* v3.17: read without blocking, so a slow network drive or a OneDrive file still downloading
+   no longer freezes the whole app */
+async function readPdf(p) {
   const full = path.resolve(p);
-  const data = fs.readFileSync(full);
+  const data = await fs.promises.readFile(full);
   known.add(full);
   noteRecent(full);
   return { path: full, name: path.basename(full), data };
@@ -201,6 +203,14 @@ const titleOverlay = () => nativeTheme.shouldUseDarkColors
 
 function createWindow() {
   const s = loadState();
+  // v3.17: if the saved position is on a screen that is no longer connected, open on the main screen
+  try {
+    if (s.x !== undefined && s.width) {
+      const a = screen.getDisplayMatching({ x: s.x, y: s.y, width: s.width, height: s.height }).workArea;
+      const visW = Math.min(s.x + s.width, a.x + a.width) - Math.max(s.x, a.x), visH = Math.min(s.y + s.height, a.y + a.height) - Math.max(s.y, a.y);
+      if (visW < Math.min(400, s.width) || visH < 200) { delete s.x; delete s.y; }
+    }
+  } catch (e) {}
   win = new BrowserWindow({
     x: s.x, y: s.y, width: s.width || 1360, height: s.height || 860,
     minWidth: 720, minHeight: 480,
@@ -281,8 +291,8 @@ async function openPaths(paths) {
     try {
       if (isEmail(p)) {
         n++; if (win) win.webContents.send("email-progress", { n, of: emails.length, name: path.basename(p) });
-        const pdf = await emailToPdf(p); const r = readPdf(pdf); r.fromEmail = path.basename(p); out.push(r); ok++;
-      } else if (isPdf(p)) out.push(readPdf(p));
+        const pdf = await emailToPdf(p); const r = await readPdf(pdf); r.fromEmail = path.basename(p); out.push(r); ok++;
+      } else if (isPdf(p)) out.push(await readPdf(p));
     } catch (e) { if (isEmail(p)) fails.push(path.basename(p) + ": " + (e && e.message || e)); }
   }
   if (emails.length && win) win.webContents.send("email-progress", { done: ok, fails, folder: out.find(r => r.fromEmail) ? path.dirname(out.find(r => r.fromEmail).path) : "" });
@@ -610,6 +620,18 @@ if (!app.requestSingleInstanceLock()) {
     // Marks on documents that are not in a project are kept in the app's data folder
     const notesFile = () => path.join(app.getPath("userData"), "marks.json");
     ipcMain.handle("notes-load", () => { try { return JSON.parse(fs.readFileSync(notesFile(), "utf8")) || {}; } catch (e) { return {}; } });
+    /* v3.17: Adobe XFA ("LiveCycle") forms: the reader lays each page out as HTML; here it is printed to a plain PDF */
+    ipcMain.handle("xfa-pdf", async (_e, html) => {
+      const { session } = require("electron");
+      const ses = session.fromPartition("xfa-render");
+      if (!ses.__blocked) { ses.__blocked = true; ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(file|data|devtools):/i.test(d.url) })); }
+      const tmp = path.join(os.tmpdir(), "pdf-reader-xfa"); fs.mkdirSync(tmp, { recursive: true });
+      const f = path.join(tmp, Date.now() + "-" + Math.random().toString(36).slice(2) + ".html");
+      fs.writeFileSync(f, String(html || ""));
+      const w = new BrowserWindow({ show: false, width: 900, height: 1200, webPreferences: { session: ses, javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+      try { await w.loadFile(f); return await w.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: "none" } }); }
+      finally { w.destroy(); try { fs.unlinkSync(f); } catch (e) {} }
+    });
     ipcMain.handle("notes-save", (_e, obj) => { writeAtomic(notesFile(), JSON.stringify(obj || {})); return true; });
     /* Arial Bold for Bates numbers and annexure labels: read from the Windows fonts folder (Liberation Sans Bold, its metric twin, elsewhere) */
     ipcMain.handle("font-read", (_e, name) => {
@@ -671,10 +693,10 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle("recent-pin", (_e, p, on) => { const r = findRecent(p); if (r) { r.pinned = !!on; saveRecent(); } });
     ipcMain.handle("recent-remove", (_e, p) => { recent = loadRecent().filter(x => x.path !== p); saveRecent(); });
     ipcMain.handle("recent-clear", () => { recent = loadRecent().filter(x => x.pinned); saveRecent(); try { app.clearRecentDocuments(); } catch (e) {} });
-    ipcMain.handle("recent-open", (_e, p) => {
+    ipcMain.handle("recent-open", async (_e, p) => {
       const r = findRecent(p); if (!r) throw new Error("This document is no longer in the recent list.");
       if (!fs.existsSync(r.path)) throw new Error("This file has been moved, renamed or deleted.");
-      return [readPdf(r.path)];
+      return [await readPdf(r.path)];
     });
 
     /* Bundle maker: pick files or a whole folder; only files picked here (or opened) can be read */

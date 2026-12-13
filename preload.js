@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("pdfReader", {
   onOpenFiles: cb => ipcRenderer.on("open-files", (_e, files) => cb(files)),
   onEmailProgress: cb => ipcRenderer.on("email-progress", (_e, info) => cb(info)),
   ocrPage: data => ipcRenderer.invoke("ocr-page", data),
+  xfaPdf: html => ipcRenderer.invoke("xfa-pdf", html),
   recentList: () => ipcRenderer.invoke("recent-list"),
   recentPin: (p, on) => ipcRenderer.invoke("recent-pin", p, on),
   recentRemove: p => ipcRenderer.invoke("recent-remove", p),

@@ -1027,7 +1027,7 @@ body.has-wintitle .bundle{top:36px}
         <label class="check desktop-only" title="Recognises the text in scanned PDFs when you open them and saves it into the file, so they can be searched and copied. A backup of the original is kept for 30 days."><input type="checkbox" id="ocrAuto" checked> Make scanned PDFs searchable (OCR)</label>
         <div class="set-sec desktop-only"><span class="set-lab">Projects Library</span><div class="set-lib"><span class="lib-path" id="libPath">…</span><button class="linkbtn" type="button" id="libChange">Change…</button></div></div>
         <button class="set-link" type="button" id="helpBtn"><span>Keyboard shortcuts</span><kbd>?</kbd></button>
-        <div class="set-ver"><span>PDF Reader <button class="ver" id="appVersion" type="button" title="Version. Click to check for updates">v3.16.0</button></span><button class="linkbtn" type="button" id="checkUpd">Check for updates</button></div>
+        <div class="set-ver"><span>PDF Reader <button class="ver" id="appVersion" type="button" title="Version. Click to check for updates">v3.17.0</button></span><button class="linkbtn" type="button" id="checkUpd">Check for updates</button></div>
       </div>
       <div class="update" id="updateBar" hidden><span id="updateText"></span><button class="btn primary" type="button" id="updateBtn">Update now</button></div>
       <div class="projwrap desktop-only">
@@ -4367,6 +4367,7 @@ body.has-wintitle .bundle{top:36px}
       .replace(/[^\x20-\x7e\xa0-\xff]/g, "").trim();
   }
   async function ocrPage(d, n){
+    while (opening > 0) await new Promise(r => setTimeout(r, 300));
     await waitIdle();
     const page = await d.pdf.getPage(n);
     const v1 = page.getViewport({ scale: 1 });
@@ -4428,7 +4429,7 @@ body.has-wintitle .bundle{top:36px}
           d.ocr.done++; if (!editingDoc) renderList();
         }
       };
-      await Promise.all([lane(), lane(), lane()]);
+      await Promise.all([lane(), lane()]);
       if (d.ocrCancel || !docs.includes(d)) return;
       d.ocr.status = "saving"; renderList();
       const src = await d.pdf.getData();
@@ -5103,16 +5104,58 @@ body.has-wintitle .bundle{top:36px}
     if (keepFocus){ const el = $("list").querySelector('.doc[data-id="' + d.id + '"]'); if (el) el.focus(); }
   }
 
+  let opening = 0;
   async function addDoc(name, bytes, example, filePath){
     if (filePath){ const same = docs.find(x => x.path && x.path.toLowerCase() === filePath.toLowerCase()); if (same) return same; }
     const d = { id: nextId++, name, orig: name, path: filePath || "", size: bytes.byteLength, example: !!example, pdf: null, error: null };
     if (customNames[keyOf(d)]) d.name = customNames[keyOf(d)];
     docs.push(d); renderList();
-    try { d.pdf = await lib.getDocument({ data: bytes }).promise; } catch(e){ d.error = (e && e.message) || "Unreadable file"; }
+    opening++;
+    try {
+      const keep = bytes.slice();
+      d.pdf = await lib.getDocument({ data: bytes }).promise;
+      const info = await d.pdf.getMetadata().then(m => m.info || {}, () => ({}));
+      if (info.IsXFAPresent) await openXfa(d, keep);
+    } catch(e){ d.error = (e && e.message) || "Unreadable file"; }
+    finally { opening--; }
     renderList();
-    if (d.pdf) setTimeout(() => autoOcr(d), 1500);
+    if (d.pdf && !d.xfa) setTimeout(() => autoOcr(d), 4000);
     notesSoon();
     return d;
+  }
+
+  /* v3.17: Adobe XFA ("LiveCycle") forms only show "requires Adobe Reader 8" unless the form itself is laid out.
+     PDF.js lays out each page; the main process prints that to an ordinary PDF, which is what is shown.
+     The original file is never changed: the converted copy opens unsaved (Save as keeps it). */
+  const XFA_CSS = ".xfaLayer *:required{outline: 1.5px solid selectedItem;}\n.xfaLayer{background-color: transparent;}\n.xfaLayer .highlight{margin: -1px;\n  padding: 1px;\n  background-color: rgba(239, 203, 237, 1);\n  border-radius: 4px;}\n.xfaLayer .highlight.appended{position: initial;}\n.xfaLayer .highlight.begin{border-radius: 4px 0 0 4px;}\n.xfaLayer .highlight.end{border-radius: 0 4px 4px 0;}\n.xfaLayer .highlight.middle{border-radius: 0;}\n.xfaLayer .highlight.selected{background-color: rgba(203, 223, 203, 1);}\n.xfaPage{overflow: hidden;\n  position: relative;}\n.xfaContentarea{position: absolute;}\n.xfaPrintOnly{display: none;}\n.xfaLayer{position: absolute;\n  text-align: initial;\n  top: 0;\n  left: 0;\n  transform-origin: 0 0;\n  line-height: 1.2;}\n.xfaLayer *{color: inherit;\n  font: inherit;\n  font-style: inherit;\n  font-weight: inherit;\n  font-kerning: inherit;\n  letter-spacing: -0.01px;\n  text-align: inherit;\n  text-decoration: inherit;\n  box-sizing: border-box;\n  background-color: transparent;\n  padding: 0;\n  margin: 0;\n  pointer-events: auto;\n  line-height: inherit;}\n.xfaLayer *:required{outline: 1.5px solid red;}\n.xfaLayer div,\n.xfaLayer svg,\n.xfaLayer svg *{pointer-events: none;}\n.xfaLayer a{color: blue;}\n.xfaRich li{margin-left: 3em;}\n.xfaFont{color: black;\n  font-weight: normal;\n  font-kerning: none;\n  font-size: 10px;\n  font-style: normal;\n  letter-spacing: 0;\n  text-decoration: none;\n  vertical-align: 0;}\n.xfaCaption{overflow: hidden;\n  flex: 0 0 auto;}\n.xfaCaptionForCheckButton{overflow: hidden;\n  flex: 1 1 auto;}\n.xfaLabel{height: 100%;\n  width: 100%;}\n.xfaLeft{display: flex;\n  flex-direction: row;\n  align-items: center;}\n.xfaRight{display: flex;\n  flex-direction: row-reverse;\n  align-items: center;}\n:is(.xfaLeft, .xfaRight) > :is(.xfaCaption, .xfaCaptionForCheckButton){max-height: 100%;}\n.xfaTop{display: flex;\n  flex-direction: column;\n  align-items: flex-start;}\n.xfaBottom{display: flex;\n  flex-direction: column-reverse;\n  align-items: flex-start;}\n:is(.xfaTop, .xfaBottom) > :is(.xfaCaption, .xfaCaptionForCheckButton){width: 100%;}\n.xfaBorder{background-color: transparent;\n  position: absolute;\n  pointer-events: none;}\n.xfaWrapped{width: 100%;\n  height: 100%;}\n:is(.xfaTextfield, .xfaSelect):focus{background-image: none;\n  background-color: transparent;\n  outline: var(--xfa-focus-outline);\n  outline-offset: -1px;}\n:is(.xfaCheckbox, .xfaRadio):focus{outline: var(--xfa-focus-outline);}\n.xfaTextfield,\n.xfaSelect{height: 100%;\n  width: 100%;\n  flex: 1 1 auto;\n  border: none;\n  resize: none;\n  background-image: var(--xfa-unfocused-field-background);}\n.xfaSelect{padding-inline: 2px;}\n:is(.xfaTop, .xfaBottom) > :is(.xfaTextfield, .xfaSelect){flex: 0 1 auto;}\n.xfaButton{cursor: pointer;\n  width: 100%;\n  height: 100%;\n  border: none;\n  text-align: center;}\n.xfaLink{width: 100%;\n  height: 100%;\n  position: absolute;\n  top: 0;\n  left: 0;}\n.xfaCheckbox,\n.xfaRadio{width: 100%;\n  height: 100%;\n  flex: 0 0 auto;\n  border: none;}\n.xfaRich{white-space: pre-wrap;\n  width: 100%;\n  height: 100%;}\n.xfaImage{-o-object-position: left top;\n     object-position: left top;\n  -o-object-fit: contain;\n     object-fit: contain;\n  width: 100%;\n  height: 100%;}\n.xfaLrTb,\n.xfaRlTb,\n.xfaTb{display: flex;\n  flex-direction: column;\n  align-items: stretch;}\n.xfaLr{display: flex;\n  flex-direction: row;\n  align-items: stretch;}\n.xfaRl{display: flex;\n  flex-direction: row-reverse;\n  align-items: stretch;}\n.xfaTb > div{justify-content: left;}\n.xfaPosition{position: relative;}\n.xfaArea{position: relative;}\n.xfaValignMiddle{display: flex;\n  align-items: center;}\n.xfaTable{display: flex;\n  flex-direction: column;\n  align-items: stretch;}\n.xfaTable .xfaRow{display: flex;\n  flex-direction: row;\n  align-items: stretch;}\n.xfaTable .xfaRlRow{display: flex;\n  flex-direction: row-reverse;\n  align-items: stretch;\n  flex: 1;}\n.xfaTable .xfaRlRow > div{flex: 1;}\n:is(.xfaNonInteractive, .xfaDisabled, .xfaReadOnly) :is(input, textarea){background: initial;}\n.xfaTextfield,\n  .xfaSelect{background: transparent;}\n.xfaSelect{-webkit-appearance: none;\n       -moz-appearance: none;\n            appearance: none;\n    text-indent: 1px;\n    text-overflow: \"\";}";
+  async function openXfa(d, bytes){
+    let x = null, host = null;
+    try {
+      x = await lib.getDocument({ data: bytes.slice(), enableXfa: true }).promise;
+      if (!x.isPureXfa || !window.pdfReader || !window.pdfReader.xfaPdf) return;
+      host = document.createElement("div"); host.style.cssText = "position:fixed;left:-100000px;top:0;visibility:hidden";
+      document.body.appendChild(host);
+      const link = { addLinkAttributes(){}, getDestinationHash(){ return "#"; }, getAnchorUrl(){ return "#"; }, externalLinkEnabled: false };
+      let body = "", size = null;
+      for (let n = 1; n <= x.numPages; n++){
+        const page = await x.getPage(n), xfaHtml = await page.getXfa();
+        const vp = page.getViewport({ scale: 1 }).clone({ dontFlip: true });
+        if (!size) size = [vp.width, vp.height];
+        const div = document.createElement("div"); div.className = "xfaLayer xfaFont"; host.appendChild(div);
+        lib.XfaLayer.render({ viewport: vp, div, xfaHtml, annotationStorage: x.annotationStorage, linkService: link, intent: "print" });
+        div.style.transform = "";
+        body += '<div class="pg" style="width:' + vp.width + 'pt;height:' + vp.height + 'pt"><div style="zoom:1.3333333;width:' + vp.width + 'px;height:' + vp.height + 'px;position:relative">' + div.outerHTML + '</div></div>';
+      }
+      const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>@page{size:' + size[0] + 'pt ' + size[1] + 'pt;margin:0}'
+        + 'html,body{margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif}.pg{overflow:hidden;position:relative;break-after:page}.pg:last-child{break-after:auto}'
+        + ':root{--xfa-unfocused-field-background:none;--xfa-focus-outline:none}.xfaLayer{position:absolute;inset:0}' + XFA_CSS + '</style></head><body>' + body + '</body></html>';
+      const out = new Uint8Array(await window.pdfReader.xfaPdf(html));
+      const flat = await lib.getDocument({ data: out }).promise;
+      if (d.pdf) d.pdf.destroy();
+      d.pdf = flat; d.size = out.byteLength; d.xfa = true; d.xfaFrom = d.path; d.path = "";
+      toast("This is an Adobe XFA form. PDF Reader has laid it out for reading and printing; the original file is unchanged. Use Save as to keep this copy.");
+    } catch(e){ console.warn("XFA layout failed", e); }
+    finally { if (host) host.remove(); if (x) x.destroy(); }
   }
 
   function removeDoc(d){
