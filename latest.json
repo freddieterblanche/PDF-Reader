@@ -1,0 +1,7 @@
+{
+  "version": "3.17.0",
+  "file": "PDF-Reader-Setup-3.17.0.exe",
+  "sha256": "bd23e0decf153039fe342e7216ddb4b129d6899e1c2b26dee9e6e7d71e2fbc06",
+  "size": 94806344,
+  "notes": "Adobe XFA forms (the 'requires Adobe Reader 8' page) now open and show their contents. Opening files from network drives and OneDrive no longer freezes the app, and text recognition waits while documents open."
+}
