@@ -1027,7 +1027,7 @@ body.has-wintitle .bundle{top:36px}
         <label class="check desktop-only" title="Recognises the text in scanned PDFs when you open them and saves it into the file, so they can be searched and copied. A backup of the original is kept for 30 days."><input type="checkbox" id="ocrAuto" checked> Make scanned PDFs searchable (OCR)</label>
         <div class="set-sec desktop-only"><span class="set-lab">Projects Library</span><div class="set-lib"><span class="lib-path" id="libPath">…</span><button class="linkbtn" type="button" id="libChange">Change…</button></div></div>
         <button class="set-link" type="button" id="helpBtn"><span>Keyboard shortcuts</span><kbd>?</kbd></button>
-        <div class="set-ver"><span>PDF Reader <button class="ver" id="appVersion" type="button" title="Version. Click to check for updates">v3.18.0</button></span><button class="linkbtn" type="button" id="checkUpd">Check for updates</button></div>
+        <div class="set-ver"><span>PDF Reader <button class="ver" id="appVersion" type="button" title="Version. Click to check for updates">v3.19.0</button></span><button class="linkbtn" type="button" id="checkUpd">Check for updates</button></div>
       </div>
       <div class="update" id="updateBar" hidden><span id="updateText"></span><button class="btn primary" type="button" id="updateBtn">Update now</button></div>
       <div class="projwrap desktop-only">
@@ -1342,6 +1342,7 @@ body.has-wintitle .bundle{top:36px}
               <div class="msep" role="separator"></div>
               <button class="mitem desktop-only" type="button" role="menuitem" data-act="saveas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg><span>Save as…</span><kbd>Ctrl+S</kbd></button>
               <button class="mitem desktop-only" type="button" role="menuitem" data-act="compress"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg><span>Compress (smaller copy)…</span></button>
+              <button class="mitem desktop-only" type="button" role="menuitem" data-act="flatten"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg><span>Flatten…</span></button>
               <button class="mitem desktop-only" type="button" role="menuitem" data-act="markedup"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg><span>Save marked-up copy…</span></button>
               <button class="mitem desktop-only" type="button" role="menuitem" data-act="showfolder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span>Show in folder</span></button>
             </div>
@@ -1489,6 +1490,33 @@ body.has-wintitle .bundle{top:36px}
       await openSaved(file, out.slice(), pane);
       toast("Saved " + file.split(/[\\/]/).pop() + ": " + fmtSize(size0) + " down to " + fmtSize(out.byteLength) + " (" + Math.round(saved * 100) + "% smaller). Every page is unchanged; the original is untouched.");
     } catch(e){ off(); toast("Could not compress: " + errText(e)); }
+    finally { compressing = false; }
+  }
+  /* ---- Flatten (v3.19), as Adobe does it: comments, stamps, signatures and filled-in form fields
+     become part of the page, so they print the same everywhere and can no longer be edited or removed.
+     Links stay clickable. The original is never changed. ---- */
+  async function flattenDoc(pane){
+    const D = window.pdfReader, d = pane && pane.doc;
+    if (!D || !D.flattenPdf || !d || !d.pdf || compressing) return;
+    compressing = true;
+    try {
+      toast("Flattening " + cleanName(d.name) + "…", true);
+      const before = await d.pdf.getData();
+      const r = await D.flattenPdf(before.slice()), info = r.info || {}, out = new Uint8Array(r.data);
+      const n = (info.flat || 0) + (info.fields || 0);
+      if (!n && !info.dropped){ toast("Nothing to flatten: " + cleanName(d.name) + " has no comments, stamps, signatures or form fields." + (d._marks && d._marks.length ? " Your underlining in PDF Reader is kept separately; use Save marked-up copy to put it into a PDF." : "")); return; }
+      let last = ""; try { last = localStorage.getItem("lastSaveDir") || ""; } catch(e){}
+      const dir = d.path && !isTempPath(d.path) ? dirOf(d.path) : last;
+      const path = await D.saveDialog({ title: "Save flattened copy", defaultPath: joinPath(dir, cleanName(d.name) + " (flattened).pdf") });
+      if (!path) { toast("Flatten cancelled; nothing was saved."); return; }
+      const file = await D.writePdf({ path, data: out, mode: "new" });
+      try { localStorage.setItem("lastSaveDir", dirOf(file)); } catch(e){}
+      await openSaved(file, out.slice(), pane);
+      const parts = [];
+      if (info.flat) parts.push(info.flat + (info.flat === 1 ? " comment or stamp" : " comments and stamps"));
+      if (info.fields) parts.push(info.fields + (info.fields === 1 ? " form field" : " form fields"));
+      toast("Saved " + file.split(/[\\/]/).pop() + ". " + (parts.length ? "Flattened " + parts.join(" and ") + " into the pages." : "Removed hidden items.") + " The original is untouched.");
+    } catch(e){ toast("Could not flatten: " + errText(e)); }
     finally { compressing = false; }
   }
   /* ---- Appearance: system, light or dark ---- */
@@ -3863,7 +3891,7 @@ body.has-wintitle .bundle{top:36px}
         const f = ({ prev:()=>this.goTo(this.page-1), next:()=>this.goTo(this.page+1), in:()=>this.zoom(1.2), out:()=>this.zoom(1/1.2),
            fit:()=>{ this.fit = true; this.layout(true); }, print:()=>openPrint(this), toggle:()=>toggleRail(),
            find:()=>this.openFind(), findnext:()=>this.stepMatch(1), findprev:()=>this.stepMatch(-1), findclose:()=>this.closeFind(),
-           thumbs:()=>this.toggleThumbs(), organise:()=>this.openOrganise(), saveas:()=>saveDocAs(this), compress:()=>compressDoc(this), notes:()=>toggleNotes(), ws:()=>toggleWs(), stamp:()=>toggleStamp(this), stampsave:()=>saveStamped(this), stampclose:()=>toggleStamp(this, false), select:()=>{ if (this.stamping) toggleStamp(this, false); if (this.fsOn) toggleFs(this, false); if (this.rdOn) toggleRedact(this, false); setTool(this, null); },
+           thumbs:()=>this.toggleThumbs(), organise:()=>this.openOrganise(), saveas:()=>saveDocAs(this), compress:()=>compressDoc(this), flatten:()=>flattenDoc(this), notes:()=>toggleNotes(), ws:()=>toggleWs(), stamp:()=>toggleStamp(this), stampsave:()=>saveStamped(this), stampclose:()=>toggleStamp(this, false), select:()=>{ if (this.stamping) toggleStamp(this, false); if (this.fsOn) toggleFs(this, false); if (this.rdOn) toggleRedact(this, false); setTool(this, null); },
            fs:()=>toggleFs(this), fsclose:()=>toggleFs(this, false), fssave:()=>saveSigned(this), fssig:()=>openSigPad("sign", () => openSigPad("init")),
            redact:()=>toggleRedact(this), rdclose:()=>toggleRedact(this, false), rdsave:()=>saveRedacted(this), rdclear:()=>clearRedactions(this),
            rotr:()=>rotateView(this, 90), rotl:()=>rotateView(this, -90), read:()=>toggleRead(this), email:()=>emailDoc(this),
@@ -5374,6 +5402,8 @@ body.has-wintitle .bundle{top:36px}
         ic: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>' },
       { id: "compress", name: "Compress", desc: "Save a smaller copy without losing any quality", c: "#2f5bdb", desk: true, act: "compress",
         ic: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>' },
+      { id: "flatten", name: "Flatten", desc: "Make comments, stamps, signatures and form fields part of the page", c: "#2f5bdb", desk: true, act: "flatten",
+        ic: '<path d="m12 2 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>' },
       { id: "markedup", name: "Save marked-up copy", desc: "A PDF with your underlining and comments", c: "#d64545", desk: true, act: "markedup",
         ic: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>' }
     ]}
@@ -6175,6 +6205,7 @@ body.has-wintitle .bundle{top:36px}
       { sep: true },
       { label: "Save as…", ic: "save", kbd: "Ctrl+S", doc: true, run: paneAct("saveas"), desk: true },
       { label: "Compress (smaller copy)…", ic: "save", doc: true, run: paneAct("compress"), desk: true },
+      { label: "Flatten…", ic: "save", doc: true, run: paneAct("flatten"), desk: true },
       { label: "Save marked-up copy…", ic: "marked", doc: true, run: paneAct("markedup"), desk: true },
       { label: "Stamp annexures", ic: "stamp", doc: true, run: paneAct("stamp"), desk: true },
       { label: "Fill & Sign", ic: "marked", doc: true, run: paneAct("fs") },
