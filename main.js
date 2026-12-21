@@ -120,6 +120,11 @@ function sumatraPath() {
     : path.join(__dirname, "vendor", "SumatraPDF.exe");
 }
 
+function jpegoptPath() {
+  if (process.env.PDFR_JPEGOPT) return process.env.PDFR_JPEGOPT;
+  return app.isPackaged ? path.join(process.resourcesPath, "jpegopt.exe") : path.join(__dirname, "vendor", "jpegopt.exe");
+}
+
 function popplerPath() {
   return app.isPackaged
     ? path.join(process.resourcesPath, "poppler", "pdftocairo.exe")
@@ -451,6 +456,20 @@ if (!app.requestSingleInstanceLock()) {
     }
     const defaultDir = p => (p && path.isAbsolute(p) && fs.existsSync(path.dirname(p))) ? p : path.join(app.getPath("documents"), path.basename(p || "document.pdf"));
 
+    /* v3.18: lossless compression in a worker thread (see compress.js) */
+    ipcMain.handle("compress-pdf", async (e, data) => {
+      const { Worker } = require("worker_threads");
+      return await new Promise((resolve, reject) => {
+        const w = new Worker(path.join(__dirname, "compress.js"), { workerData: { bytes: new Uint8Array(data), exe: jpegoptPath() } });
+        w.on("message", m => {
+          if (m.progress !== undefined) { try { e.sender.send("compress-progress", m.progress); } catch (x) {} }
+          else if (m.result) { resolve(m.result); w.terminate(); }
+          else if (m.error) { reject(new Error(m.error)); w.terminate(); }
+        });
+        w.on("error", reject);
+        w.on("exit", code => { if (code) reject(new Error("Compression stopped unexpectedly.")); });
+      });
+    });
     ipcMain.handle("save-dialog", async (_e, o) => {
       o = o || {};
       const r = await dialog.showSaveDialog(win, { title: o.title || "Save PDF", defaultPath: defaultDir(o.defaultPath),

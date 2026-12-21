@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("pdfReader", {
   onEmailProgress: cb => ipcRenderer.on("email-progress", (_e, info) => cb(info)),
   ocrPage: data => ipcRenderer.invoke("ocr-page", data),
   xfaPdf: html => ipcRenderer.invoke("xfa-pdf", html),
+  compressPdf: data => ipcRenderer.invoke("compress-pdf", data),
+  onCompressProgress: fn => { const h = (_e, v) => fn(v); ipcRenderer.on("compress-progress", h); return () => ipcRenderer.removeListener("compress-progress", h); },
   recentList: () => ipcRenderer.invoke("recent-list"),
   recentPin: (p, on) => ipcRenderer.invoke("recent-pin", p, on),
   recentRemove: p => ipcRenderer.invoke("recent-remove", p),
