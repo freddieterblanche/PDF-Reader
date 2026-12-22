@@ -237,6 +237,10 @@ function createWindow() {
   });
   if (s.maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
+  // v3.20: never stay invisible. If the page is slow to draw, show the window anyway, and reload it if it crashes,
+  // so a stuck background copy can't make PDF Reader seem not to open.
+  const shown = win; setTimeout(() => { try { if (shown && !shown.isDestroyed() && !shown.isVisible()) shown.show(); } catch (e) {} }, 4000);
+  win.webContents.on("render-process-gone", (_e, d) => { try { if (d && d.reason !== "clean-exit" && win && !win.isDestroyed()) win.reload(); } catch (e) {} });
   win.on("close", saveState);
   win.on("closed", () => { win = null; });
   // Never navigate away from the reader (for example when a file is dropped outside a drop zone)
@@ -313,12 +317,16 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", (_e, argv) => {
     const files = pdfArgs(argv), projs = projArgs(argv);
     projs.forEach(allowProj);
-    if (win) {
+    if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
+      if (!win.isVisible()) win.show();
       win.focus();
       sendFiles(files);
       if (projs[0]) win.webContents.send("open-project", projs[0]);
-    } else { pending.push(...files); pendingProj.push(...projs); }
+    } else {
+      pending.push(...files); pendingProj.push(...projs);
+      if (app.isReady()) { try { createWindow(); } catch (e) {} }
+    }
   });
 
   app.whenReady().then(() => {
