@@ -1,0 +1,7 @@
+{
+  "version": "3.20.0",
+  "file": "PDF-Reader-Setup-3.20.0.exe",
+  "sha256": "d0b7f5281967332b6c506ca8d09daee4f8bc0d03fe854f738b01e1f60eb22aaf",
+  "size": 94963860,
+  "notes": "Red icon. The window always appears, even after a slow start or crash. New Compress and Flatten options."
+}
